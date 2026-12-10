@@ -1,0 +1,266 @@
+{% extends 'base.html' %}
+{% block title %}博主管理 - StreamBridge{% endblock %}
+{% block content %}
+<h1 class="page-title">博主管理</h1>
+
+<div class="panel">
+    <div class="panel-header">
+        <h2>添加博主</h2>
+    </div>
+    <div class="panel-body">
+        <form method="POST" action="{{ url_for('add_streamer') }}" class="form-inline">
+            <select name="platform" id="add-platform" class="form-control" required>
+                {% for key, label in config.SUPPORTED_PLATFORMS.items() %}
+                <option value="{{ key }}">{{ label }}</option>
+                {% endfor %}
+            </select>
+            <input type="text" name="name" id="add-name" class="form-control" placeholder="博主名称/备注" required>
+            <input type="text" name="room_id" id="add-room-id" class="form-control" placeholder="房间号或完整URL" required style="flex:2" onblur="previewStreamer()">
+            <button type="button" class="btn btn-info" onclick="previewStreamer()" id="preview-btn">识别</button>
+            <select name="push_target_id" class="form-control">
+                <option value="">不绑定推流目标</option>
+                {% for t in targets %}
+                <option value="{{ t.id }}">{{ t.name }}</option>
+                {% endfor %}
+            </select>
+            <label class="checkbox-label">
+                <input type="checkbox" name="monitor" checked> 监控
+            </label>
+            <button type="submit" class="btn btn-primary">添加</button>
+        </form>
+        {% if not targets %}
+        <p style="margin-top:10px;color:var(--text-dim);font-size:13px;">⚠️ 还没有配置推流目标，请先到 <a href="{{ url_for('targets') }}">推流目标页面</a> 添加RTMP地址和流密钥</p>
+        {% endif %}
+    </div>
+</div>
+
+<div class="panel">
+    <div class="panel-header">
+        <h2>博主列表 ({{ streamers|length }})</h2>
+    </div>
+    <div class="panel-body">
+        {% if streamers %}
+        <table class="table" id="streamers-table">
+            <thead>
+                <tr>
+                    <th>ID</th><th>平台</th><th>名称</th><th>房间号</th>
+                    <th>直播中</th><th>录制</th><th>监控</th><th>推流目标</th><th>最后检查</th><th>操作</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for s in streamers %}
+                <tr id="streamer-{{ s.id }}" data-id="{{ s.id }}">
+                    <td>{{ s.id }}</td>
+                    <td><span class="platform-cell">
+                    <span class="platform-logo platform-logo-{{ s.platform }}"></span>
+                    <span class="badge badge-platform">{{ config.SUPPORTED_PLATFORMS.get(s.platform, s.platform) }}</span>
+                    </span></td>
+                    <td><a href="#" class="streamer-link" onclick="window.open(getLiveUrl('{{ s.platform }}', '{{ s.room_id }}'), '_blank'); return false;" data-tooltip="🔍 点击直达直播间">{{ s.name }}</a></td>
+                    <td class="room-id" title="{{ s.room_id }}">{{ s.room_id[:30] }}{% if s.room_id|length > 30 %}...{% endif %}</td>
+                    <td>
+                        <span class="live-dot {{ 'live' if s.is_live else '' }}"></span>
+                        <span class="live-text">{{ '直播中' if s.is_live else '未直播' }}</span>
+                    </td>
+                    <td>
+                        <span id="record-status-{{ s.id }}">
+                            <span class="record-dot"></span>
+                            <span class="record-text" style="color:var(--text-dim);">未录制</span>
+                        </span>
+                    </td>
+                    <td>
+                        <label class="switch">
+                            <input type="checkbox" {{ 'checked' if s.is_monitoring else '' }} onchange="toggleMonitor({{ s.id }})">
+                            <span class="slider"></span>
+                        </label>
+                    </td>
+                    <td>
+                        <select class="form-control yt-select" style="min-width:130px;font-size:12px;" onchange="updateTarget({{ s.id }}, this.value)">
+                            <option value="">未绑定</option>
+                            {% for t in targets %}
+                            <option value="{{ t.id }}" {{ 'selected' if s.push_target_id == t.id else '' }}>{{ t.name }}</option>
+                            {% endfor %}
+                        </select>
+                    </td>
+                    <td>{{ s.last_checked.strftime('%m-%d %H:%M') if s.last_checked else '-' }}</td>
+                    <td class="action-buttons">
+                        <button class="btn btn-sm btn-info" onclick="checkNow({{ s.id }})">检测</button>
+                        <button class="btn btn-sm btn-success" onclick="startPush({{ s.id }})" {{ '' if s.is_live else 'disabled title="未在直播"' }}>推流</button>
+                        <button class="btn btn-sm btn-warning" onclick="stopPush({{ s.id }})">停止</button>
+                        <button class="btn btn-sm btn-record" id="record-btn-{{ s.id }}" onclick="toggleRecord({{ s.id }}, {{ 'true' if s.is_live else 'false' }})" title="录制为本地MP4">录制</button>
+                        {% if s.platform == 'douyin' %}
+                        <button class="btn btn-sm btn-info"
+                                onclick="window.open('{{ url_for('asr_page', room_url=(s.room_id if s.room_id.startswith('http') else 'https://live.douyin.com/' ~ s.room_id)) }}', '_blank')"
+                                title="打开直播实时转文字">实时转文字</button>
+                        {% endif %}
+                        <button class="btn btn-sm" onclick="editStreamer({{ s.id }}, '{{ s.name }}', '{{ s.platform }}', '{{ s.room_id }}', {{ s.push_target_id or 'null' }})">编辑</button>
+                        <button class="btn btn-sm btn-danger" onclick="deleteStreamer({{ s.id }}, '{{ s.name }}')">删除</button>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <div class="empty">还没有添加博主，使用上方表单添加</div>
+        {% endif %}
+    </div>
+</div>
+
+<!-- 编辑弹窗 -->
+<div id="edit-modal" class="modal" style="display:none;">
+    <div class="modal-content">
+        <h3>编辑博主</h3>
+        <form method="POST" id="edit-form" style="margin-top:16px;">
+            <div class="form-group">
+                <label>平台</label>
+                <select name="platform" id="edit-platform" class="form-control" required>
+                    {% for key, label in config.SUPPORTED_PLATFORMS.items() %}
+                    <option value="{{ key }}">{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="form-group">
+                <label>博主名称</label>
+                <input type="text" name="name" id="edit-name" class="form-control" required>
+            </div>
+            <div class="form-group">
+                <label>房间号或完整URL</label>
+                <input type="text" name="room_id" id="edit-room-id" class="form-control" required>
+            </div>
+            <div class="form-group">
+                <label>推流目标</label>
+                <select name="push_target_id" id="edit-target" class="form-control">
+                    <option value="">不绑定</option>
+                    {% for t in targets %}
+                    <option value="{{ t.id }}">{{ t.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="modal-actions">
+                <button type="button" class="btn" onclick="closeEditModal()">取消</button>
+                <button type="submit" class="btn btn-primary">保存</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+function previewStreamer() {
+    const platform = document.getElementById('add-platform').value;
+    const roomId = document.getElementById('add-room-id').value.trim();
+    if (!platform || !roomId) return;
+    if (platform === 'twitch' || platform === 'custom') return;
+    const btn = document.getElementById('preview-btn');
+    const nameInput = document.getElementById('add-name');
+    const origText = btn.textContent;
+    btn.textContent = '识别中...';
+    btn.disabled = true;
+    fetch('/streamers/preview', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+        body: 'platform=' + encodeURIComponent(platform) + '&room_id=' + encodeURIComponent(roomId)
+    }).then(r => r.json()).then(data => {
+        btn.textContent = origText;
+        btn.disabled = false;
+        if (data.ok && data.name) {
+            if (!nameInput.value || nameInput.value !== data.name) {
+                nameInput.value = data.name;
+                nameInput.style.borderColor = '#28a745';
+                setTimeout(() => nameInput.style.borderColor = '', 2000);
+            }
+            btn.textContent = data.live ? '直播中' : '已识别';
+            setTimeout(() => btn.textContent = origText, 2000);
+        } else {
+            btn.textContent = '未识别';
+            setTimeout(() => btn.textContent = origText, 2000);
+        }
+    }).catch(() => { btn.textContent = origText; btn.disabled = false; });
+}
+
+function getLiveUrl(platform, roomId) {
+    if (roomId.startsWith('http')) return roomId;
+    const urls = {
+        douyin: 'https://live.douyin.com/',
+        kuaishou: 'https://live.kuaishou.com/',
+        bilibili: 'https://live.bilibili.com/',
+        huya: 'https://www.huya.com/',
+        douyu: 'https://www.douyu.com/',
+        yy: 'https://www.yy.com/',
+        twitch: 'https://www.twitch.tv/',
+        youtube: 'https://www.youtube.com/watch?v=',
+    };
+    return (urls[platform] || '') + roomId;
+}
+
+function updateRecordStatus(sid, recording, sizeMb) {
+    const el = document.getElementById('record-status-' + sid);
+    if (!el) return;
+    const dot = el.querySelector('.record-dot');
+    const text = el.querySelector('.record-text');
+    if (recording) {
+        dot.className = 'record-dot recording';
+        text.textContent = sizeMb ? '录制中 ' + sizeMb + 'MB' : '录制中';
+        text.style.color = 'var(--danger, #dc3545)';
+    } else {
+        dot.className = 'record-dot';
+        text.textContent = '未录制';
+        text.style.color = 'var(--text-dim)';
+    }
+}
+
+function toggleRecord(sid, isLive) {
+    const btn = document.getElementById('record-btn-' + sid);
+    if (btn.textContent === '录制') {
+        if (!isLive) { alert('博主未在直播，无法录制'); return; }
+        btn.textContent = '启动中...';
+        btn.disabled = true;
+        fetch('/streamers/' + sid + '/record', {method: 'POST'})
+            .then(r => r.json()).then(data => {
+                btn.disabled = false;
+                if (data.ok) {
+                    btn.textContent = '停止';
+                    btn.classList.add('recording-active');
+                    updateRecordStatus(sid, true);
+                } else {
+                    btn.textContent = '录制';
+                    alert(data.message || '录制启动失败');
+                }
+            }).catch(() => { btn.disabled = false; btn.textContent = '录制'; });
+    } else {
+        btn.textContent = '停止中...';
+        btn.disabled = true;
+        fetch('/streamers/' + sid + '/stop-record', {method: 'POST'})
+            .then(r => r.json()).then(data => {
+                btn.disabled = false;
+                btn.textContent = '录制';
+                btn.classList.remove('recording-active');
+                updateRecordStatus(sid, false);
+            }).catch(() => { btn.disabled = false; btn.textContent = '录制'; });
+    }
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    document.querySelectorAll('[id^="record-btn-"]').forEach(btn => {
+        const sid = btn.id.split('-')[2];
+        fetch('/streamers/' + sid + '/record-status').then(r => r.json()).then(data => {
+            if (data.recording) {
+                btn.textContent = '停止';
+                btn.classList.add('recording-active');
+                updateRecordStatus(sid, true, data.size_mb);
+            } else {
+                updateRecordStatus(sid, false);
+            }
+        });
+    });
+    setInterval(function() {
+        document.querySelectorAll('[id^="record-btn-"]').forEach(btn => {
+            if (btn.textContent.includes('停止')) {
+                const sid = btn.id.split('-')[2];
+                fetch('/streamers/' + sid + '/record-status').then(r => r.json()).then(data => {
+                    if (data.recording) updateRecordStatus(sid, true, data.size_mb);
+                });
+            }
+        });
+    }, 5000);
+});
+</script>
+{% endblock %}

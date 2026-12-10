@@ -1,0 +1,110 @@
+{% extends 'base.html' %}
+{% block title %}录制文件 - StreamBridge{% endblock %}
+{% block content %}
+<h1 class="page-title">录制文件</h1>
+
+<div class="panel">
+    <div class="panel-header">
+        <h2>录制列表 ({{ files|length }})</h2>
+    </div>
+    <div class="panel-body">
+        {% if files %}
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>文件名</th>
+                    <th>大小</th>
+                    <th>录制时间</th>
+                    <th>状态</th>
+                    <th>操作</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for f in files %}
+                <tr>
+                    <td title="{{ f.filename }}">{{ f.filename[:40] }}{% if f.filename|length > 40 %}...{% endif %}</td>
+                    <td>{{ f.size_mb }} MB</td>
+                    <td>{{ f.created_at }}</td>
+                    <td>
+                        {% if f.recording %}
+                        <span class="live-dot live"></span> <span style="color:var(--danger);">录制中</span>
+                        {% else %}
+                        <span style="color:var(--text-dim);">已完成</span>
+                        {% endif %}
+                    </td>
+                    <td class="action-buttons">
+                        <button class="btn btn-sm btn-primary" onclick="playFile('{{ f.filename|e }}')" title="在线播放">▶ 播放</button>
+                        <a href="/recordings/{{ f.filename|urlencode }}/download" class="btn btn-sm btn-info" target="_blank">下载</a>
+                        {% if not f.recording %}
+                        <button class="btn btn-sm btn-danger" onclick="deleteFile('{{ f.filename|e }}')">删除</button>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <div class="empty">还没有录制文件，在博主管理页面点击「录制」按钮开始录制</div>
+        {% endif %}
+    </div>
+</div>
+
+<!-- 视频播放器弹窗 -->
+<div class="modal" id="playerModal" style="display:none;">
+    <div class="modal-content" style="max-width:900px;padding:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;padding:0 8px;">
+            <span id="player-title" style="font-size:14px;font-weight:600;"></span>
+            <button class="btn btn-sm" onclick="closePlayer()">✕ 关闭</button>
+        </div>
+        <video id="videoPlayer" controls autoplay style="width:100%;max-height:70vh;border-radius:8px;background:#000;"></video>
+        <div style="text-align:center;margin-top:8px;">
+            <a id="player-download" href="#" class="btn btn-sm btn-info" download>⬇ 下载此文件</a>
+        </div>
+    </div>
+</div>
+
+<script>
+function playFile(filename) {
+    const modal = document.getElementById('playerModal');
+    const player = document.getElementById('videoPlayer');
+    const title = document.getElementById('player-title');
+    const dl = document.getElementById('player-download');
+
+    const playUrl = '/recordings/' + encodeURIComponent(filename) + '/play';
+    const dlUrl = '/recordings/' + encodeURIComponent(filename) + '/download';
+
+    player.src = playUrl;
+    title.textContent = filename.length > 50 ? filename.substring(0, 50) + '...' : filename;
+    dl.href = dlUrl;
+    modal.style.display = 'flex';
+    player.play();
+}
+
+function closePlayer() {
+    const modal = document.getElementById('playerModal');
+    const player = document.getElementById('videoPlayer');
+    player.pause();
+    player.src = '';
+    modal.style.display = 'none';
+}
+
+// 点击遮罩关闭
+document.getElementById('playerModal').addEventListener('click', function(e) {
+    if (e.target === this) closePlayer();
+});
+
+// ESC关闭
+document.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape') closePlayer();
+});
+
+function deleteFile(filename) {
+    if (!confirm('确定删除 ' + filename + ' ?')) return;
+    fetch('/recordings/' + encodeURIComponent(filename), {method: 'DELETE'})
+        .then(r => r.json()).then(data => {
+            if (data.ok) location.reload();
+            else alert(data.message || '删除失败');
+        });
+}
+</script>
+{% endblock %}

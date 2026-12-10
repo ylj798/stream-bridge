@@ -1,0 +1,9 @@
+flask==3.0.0
+flask-sqlalchemy==3.1.1
+flask-login==0.6.3
+werkzeug==3.0.1
+gunicorn==21.2.0
+brotli==1.1.0
+pyotp==2.9.0
+qrcode==7.4.2
+psutil==6.0.0

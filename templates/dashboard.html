@@ -1,0 +1,381 @@
+{% extends 'base.html' %}
+{% block title %}仪表盘 - StreamBridge{% endblock %}
+{% block content %}
+<h1 class="page-title">仪表盘</h1>
+
+<div class="stats-grid">
+    <div class="stat-card">
+        <div class="stat-icon">📡</div>
+        <div class="stat-value">{{ streamers|length }}</div>
+        <div class="stat-label">博主总数</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon">🔴</div>
+        <div class="stat-value" id="live-count">{{ streamers|selectattr('is_live')|list|length }}</div>
+        <div class="stat-label">正在直播</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon">📺</div>
+        <div class="stat-value">{{ total_active }}</div>
+        <div class="stat-label">推流中</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon">🔑</div>
+        <div class="stat-value">{{ targets|length }}</div>
+        <div class="stat-label">推流目标</div>
+    </div>
+</div>
+
+<div class="panel" style="margin-bottom:20px;">
+    <div class="panel-body monitor-interval-bar">
+        <span style="font-weight:600;">⏱️ 监控间隔：</span>
+        <input type="number" id="monitor-interval-input" min="10" max="600" value="60" style="width:80px;padding:6px 10px;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:14px;">
+        <span style="color:var(--text-dim);font-size:13px;">秒</span>
+        <button class="btn btn-primary btn-sm" onclick="updateMonitorInterval()">保存</button>
+        <span id="monitor-interval-hint" style="color:var(--text-dim);font-size:13px;"></span>
+    </div>
+</div>
+
+<!-- 服务器资源状态 - 圆环仪表盘 -->
+<div class="panel" style="margin-bottom:20px;">
+    <div class="panel-header"><h2>🖥️ 服务器状态</h2></div>
+    <div class="panel-body">
+        <div style="display:flex;flex-wrap:wrap;gap:20px;justify-content:center;align-items:flex-start;">
+            <!-- CPU 圆环 -->
+            <div style="text-align:center;">
+                <div class="gauge-wrap">
+                    <svg class="gauge-svg" viewBox="0 0 120 120">
+                        <circle cx="60" cy="60" r="50" fill="none" stroke="var(--surface2)" stroke-width="10"/>
+                        <circle id="srv-cpu-ring" cx="60" cy="60" r="50" fill="none" stroke="var(--primary)" stroke-width="10"
+                            stroke-linecap="round" stroke-dasharray="314" stroke-dashoffset="314"
+                            transform="rotate(-90 60 60)" style="transition:stroke-dashoffset 1s ease,stroke 0.5s;"/>
+                    </svg>
+                    <div class="gauge-center">
+                        <div class="gauge-value" id="srv-cpu-pct">-</div>
+                        <div class="gauge-label">CPU</div>
+                    </div>
+                </div>
+                <div class="gauge-sub" id="srv-cpu-cores">- 核</div>
+            </div>
+            <!-- 内存 圆环 -->
+            <div style="text-align:center;">
+                <div class="gauge-wrap">
+                    <svg class="gauge-svg" viewBox="0 0 120 120">
+                        <circle cx="60" cy="60" r="50" fill="none" stroke="var(--surface2)" stroke-width="10"/>
+                        <circle id="srv-mem-ring" cx="60" cy="60" r="50" fill="none" stroke="var(--success)" stroke-width="10"
+                            stroke-linecap="round" stroke-dasharray="314" stroke-dashoffset="314"
+                            transform="rotate(-90 60 60)" style="transition:stroke-dashoffset 1s ease,stroke 0.5s;"/>
+                    </svg>
+                    <div class="gauge-center">
+                        <div class="gauge-value" id="srv-mem-pct">-</div>
+                        <div class="gauge-label">内存</div>
+                    </div>
+                </div>
+                <div class="gauge-sub" id="srv-mem-detail">-</div>
+            </div>
+            <!-- Swap 圆环 -->
+            <div style="text-align:center;">
+                <div class="gauge-wrap">
+                    <svg class="gauge-svg" viewBox="0 0 120 120">
+                        <circle cx="60" cy="60" r="50" fill="none" stroke="var(--surface2)" stroke-width="10"/>
+                        <circle id="srv-swap-ring" cx="60" cy="60" r="50" fill="none" stroke="var(--warning)" stroke-width="10"
+                            stroke-linecap="round" stroke-dasharray="314" stroke-dashoffset="314"
+                            transform="rotate(-90 60 60)" style="transition:stroke-dashoffset 1s ease,stroke 0.5s;"/>
+                    </svg>
+                    <div class="gauge-center">
+                        <div class="gauge-value" id="srv-swap-pct">-</div>
+                        <div class="gauge-label">Swap</div>
+                    </div>
+                </div>
+                <div class="gauge-sub" id="srv-swap-detail">-</div>
+            </div>
+            <!-- 硬盘 圆环 -->
+            <div style="text-align:center;">
+                <div class="gauge-wrap">
+                    <svg class="gauge-svg" viewBox="0 0 120 120">
+                        <circle cx="60" cy="60" r="50" fill="none" stroke="var(--surface2)" stroke-width="10"/>
+                        <circle id="srv-disk-ring" cx="60" cy="60" r="50" fill="none" stroke="var(--info)" stroke-width="10"
+                            stroke-linecap="round" stroke-dasharray="314" stroke-dashoffset="314"
+                            transform="rotate(-90 60 60)" style="transition:stroke-dashoffset 1s ease,stroke 0.5s;"/>
+                    </svg>
+                    <div class="gauge-center">
+                        <div class="gauge-value" id="srv-disk-pct">-</div>
+                        <div class="gauge-label">硬盘</div>
+                    </div>
+                </div>
+                <div class="gauge-sub" id="srv-disk-detail">-</div>
+            </div>
+            <!-- 负载/运行时间 信息卡 -->
+            <div style="min-width:160px;display:flex;flex-direction:column;justify-content:center;gap:12px;">
+                <div style="background:var(--surface2);border-radius:10px;padding:14px 18px;text-align:center;">
+                    <div style="font-size:12px;color:var(--text-dim);margin-bottom:4px;">系统负载</div>
+                    <div style="font-size:18px;font-weight:700;" id="srv-load">-</div>
+                    <div style="font-size:10px;color:var(--text-dim);margin-top:2px;">1分 / 5分 / 15分</div>
+                </div>
+                <div style="background:var(--surface2);border-radius:10px;padding:14px 18px;text-align:center;">
+                    <div style="font-size:12px;color:var(--text-dim);margin-bottom:4px;">运行时间</div>
+                    <div style="font-size:15px;font-weight:700;" id="srv-uptime">-</div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 系统信息 -->
+<div class="panel" style="margin-bottom:20px;">
+    <div class="panel-header"><h2>📋 系统信息</h2></div>
+    <div class="panel-body">
+        <table class="table" style="font-size:13px;">
+            <tr>
+                <td style="color:var(--text-dim);width:140px;">操作系统</td>
+                <td id="srv-os">-</td>
+                <td style="color:var(--text-dim);width:140px;">主机名</td>
+                <td id="srv-hostname">-</td>
+            </tr>
+            <tr>
+                <td style="color:var(--text-dim);">CPU 型号</td>
+                <td id="srv-cpu-model">-</td>
+                <td style="color:var(--text-dim);">内核版本</td>
+                <td id="srv-kernel">-</td>
+            </tr>
+            <tr>
+                <td style="color:var(--text-dim);">时区</td>
+                <td id="srv-timezone">-</td>
+                <td style="color:var(--text-dim);">服务器时间</td>
+                <td id="srv-time">-</td>
+            </tr>
+            <tr>
+                <td style="color:var(--text-dim);">内网 IP</td>
+                <td id="srv-localip">-</td>
+                <td style="color:var(--text-dim);">网络流量</td>
+                <td id="srv-net">-</td>
+            </tr>
+        </table>
+    </div>
+</div>
+
+<div class="dashboard-grid">
+    <div class="panel">
+        <div class="panel-header">
+            <h2>活跃推流</h2>
+        </div>
+        <div class="panel-body">
+            {% if active_streams or active_video_pushes %}
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th>博主</th><th>推流目标</th><th>状态</th>
+                        <th>输入码率</th><th>输出码率</th><th>时长</th><th>操作</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for s in active_streams %}
+                    <tr id="active-stream-{{ s.streamer_id }}" data-streamer-id="{{ s.streamer_id }}">
+                        <td>{{ s.streamer.name if s.streamer else '-' }}</td>
+                        <td>{{ s.push_target.name if s.push_target else '-' }}</td>
+                        <td>
+                            <span class="badge badge-{{ 'success' if s.status == 'running' else 'warning' }}">
+                                {{ '推流中' if s.status == 'running' else s.status }}
+                            </span>
+                        </td>
+                        <td class="stats-in" id="stats-in-{{ s.streamer_id }}">-</td>
+                        <td class="stats-out" id="stats-out-{{ s.streamer_id }}">-</td>
+                        <td class="stats-uptime" id="stats-uptime-{{ s.streamer_id }}">
+                            {{ s.started_at.strftime('%H:%M:%S') if s.started_at else '-' }}
+                        </td>
+                        <td><button class="btn btn-sm btn-danger" onclick="stopPush({{ s.streamer_id }})">停止</button></td>
+                    </tr>
+                    {% endfor %}
+                    {% for v in active_video_pushes %}
+                    <tr id="active-vp-{{ v.id }}" data-vp-id="{{ v.id }}">
+                        <td>🎬 {{ v.name }}</td>
+                        <td>{{ v.push_target.name if v.push_target else '-' }}</td>
+                        <td>
+                            <span class="badge badge-success">视频推流中</span>
+                        </td>
+                        <td class="vp-in" id="vp-in-{{ v.id }}">-</td>
+                        <td class="vp-out" id="vp-out-{{ v.id }}">-</td>
+                        <td class="vp-uptime" id="vp-uptime-{{ v.id }}">
+                            {{ v.started_at.strftime('%H:%M:%S') if v.started_at else '-' }}
+                        </td>
+                        <td><button class="btn btn-sm btn-danger" onclick="stopVP({{ v.id }})">停止</button></td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            {% else %}
+            <div class="empty">暂无活跃推流</div>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="panel">
+        <div class="panel-header">
+            <h2>最近日志</h2>
+            <a href="{{ url_for('logs') }}" class="btn btn-sm">查看全部</a>
+        </div>
+        <div class="panel-body" id="recent-logs">
+            {% for log in recent_logs %}
+            <div class="log-item log-{{ log.level }}">
+                <span class="log-time">{{ log.timestamp.strftime('%H:%M:%S') if log.timestamp else '' }}</span>
+                <span class="log-level">{{ log.level|upper }}</span>
+                <span class="log-msg">{{ log.message }}</span>
+            </div>
+            {% else %}
+            <div class="empty">暂无日志</div>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+
+<script>
+// 加载当前监控间隔
+async function loadMonitorInterval() {
+    try {
+        const resp = await fetch('/api/monitor-interval');
+        const data = await resp.json();
+        if (data.ok) {
+            document.getElementById('monitor-interval-input').value = data.interval;
+            document.getElementById('monitor-interval-hint').textContent = `(当前: ${data.interval}秒)`;
+        }
+    } catch(e) {}
+}
+
+// 更新监控间隔
+async function updateMonitorInterval() {
+    const val = document.getElementById('monitor-interval-input').value;
+    const r = await api('/api/monitor-interval', 'POST', { seconds: val });
+    if (r.ok) {
+        showToast(`✅ ${r.message}`, 'success');
+        document.getElementById('monitor-interval-hint').textContent = `(当前: ${r.interval}秒)`;
+    } else {
+        showToast('❌ ' + (r.message || '设置失败'), 'error');
+    }
+}
+
+// 码率轮询
+async function refreshStreamStats() {
+    const rows = document.querySelectorAll('[id^="active-stream-"]');
+    for (const row of rows) {
+        const sid = row.dataset.streamerId;
+        try {
+            const resp = await fetch(`/api/stream-stats/${sid}`);
+            const data = await resp.json();
+            if (data.ok) {
+                const inEl = document.getElementById(`stats-in-${sid}`);
+                const outEl = document.getElementById(`stats-out-${sid}`);
+                const upEl = document.getElementById(`stats-uptime-${sid}`);
+                if (inEl) inEl.textContent = data.input_bitrate || '-';
+                if (outEl) outEl.textContent = data.output_bitrate || '-';
+                if (upEl) upEl.textContent = data.uptime || '-';
+                // 码率高低用颜色区分
+                if (inEl && data.input_kbps) {
+                    if (data.input_kbps > 2000) inEl.style.color = '#00b894';
+                    else if (data.input_kbps > 500) inEl.style.color = '#0984e3';
+                    else inEl.style.color = '#f59e0b';
+                }
+                if (outEl && data.output_kbps) {
+                    if (data.output_kbps > 2000) outEl.style.color = '#00b894';
+                    else if (data.output_kbps > 500) outEl.style.color = '#0984e3';
+                    else outEl.style.color = '#f59e0b';
+                }
+            }
+        } catch(e) {}
+    }
+}
+
+// 视频推流码率轮询
+async function refreshVPStats() {
+    const rows = document.querySelectorAll('[id^="active-vp-"]');
+    for (const row of rows) {
+        const id = row.dataset.vpId;
+        try {
+            const resp = await fetch(`/api/video-push/stats/${id}`);
+            const data = await resp.json();
+            if (data.ok) {
+                const inEl = document.getElementById(`vp-in-${id}`);
+                const outEl = document.getElementById(`vp-out-${id}`);
+                const upEl = document.getElementById(`vp-uptime-${id}`);
+                if (inEl) inEl.textContent = data.input_bitrate || '-';
+                if (outEl) outEl.textContent = data.output_bitrate || '-';
+                if (upEl) upEl.textContent = data.uptime || '-';
+            }
+        } catch(e) {}
+    }
+}
+
+// 每3秒刷新码率
+if (document.querySelectorAll('[id^="active-stream-"]').length > 0) {
+    setInterval(refreshStreamStats, 3000);
+    refreshStreamStats();
+}
+if (document.querySelectorAll('[id^="active-vp-"]').length > 0) {
+    setInterval(refreshVPStats, 3000);
+    refreshVPStats();
+}
+
+// 服务器状态刷新
+function setGauge(ringId, pctId, percent, colorFn) {
+    const ring = document.getElementById(ringId);
+    const el = document.getElementById(pctId);
+    if (!ring || !el) return;
+    const circumference = 314; // 2 * PI * 50
+    const offset = circumference * (1 - percent / 100);
+    ring.style.strokeDashoffset = offset;
+    ring.style.stroke = colorFn(percent);
+    el.textContent = percent.toFixed(percent < 10 ? 1 : 0) + '%';
+}
+function gaugeColor(pct) {
+    return pct > 80 ? 'var(--danger)' : pct > 60 ? 'var(--warning)' : 'var(--success)';
+}
+async function refreshServerStats() {
+    try {
+        const resp = await fetch('/api/server-stats');
+        const d = await resp.json();
+        if (!d.ok) return;
+
+        // CPU
+        setGauge('srv-cpu-ring', 'srv-cpu-pct', d.cpu.percent, p => p > 80 ? 'var(--danger)' : p > 60 ? 'var(--warning)' : 'var(--primary)');
+        document.getElementById('srv-cpu-cores').textContent = d.cpu.cores + ' 核';
+
+        // 内存
+        setGauge('srv-mem-ring', 'srv-mem-pct', d.memory.percent, gaugeColor);
+        document.getElementById('srv-mem-detail').textContent = d.memory.used_str + ' / ' + d.memory.total_str;
+
+        // 硬盘
+        setGauge('srv-disk-ring', 'srv-disk-pct', d.disk.percent, p => p > 90 ? 'var(--danger)' : p > 70 ? 'var(--warning)' : 'var(--info)');
+        document.getElementById('srv-disk-detail').textContent = d.disk.used_str + ' / ' + d.disk.total_str;
+
+        // Swap
+        if (d.swap) {
+            setGauge('srv-swap-ring', 'srv-swap-pct', d.swap.percent, p => p > 80 ? 'var(--danger)' : p > 50 ? 'var(--warning)' : 'var(--success)');
+            const swapDetail = document.getElementById('srv-swap-detail');
+            if (d.swap.total > 0) {
+                swapDetail.textContent = d.swap.used_str + ' / ' + d.swap.total_str;
+            } else {
+                swapDetail.textContent = '未启用';
+                document.getElementById('srv-swap-pct').textContent = 'N/A';
+            }
+        }
+
+        // 负载
+        document.getElementById('srv-load').textContent = d.load.load1 + ' / ' + d.load.load5 + ' / ' + d.load.load15;
+        document.getElementById('srv-uptime').textContent = d.uptime;
+
+        // 系统信息
+        if (d.system) {
+            document.getElementById('srv-os').textContent = d.system.os;
+            document.getElementById('srv-hostname').textContent = d.system.hostname;
+            document.getElementById('srv-cpu-model').textContent = d.system.cpu_model;
+            document.getElementById('srv-kernel').textContent = d.system.kernel;
+            document.getElementById('srv-timezone').textContent = d.system.timezone;
+            document.getElementById('srv-time').textContent = d.system.server_time;
+            document.getElementById('srv-localip').textContent = d.system.local_ip || '-';
+            document.getElementById('srv-net').textContent = '↑ ' + d.system.net_sent + ' / ↓ ' + d.system.net_recv;
+        }
+    } catch(e) {}
+}
+refreshServerStats();
+setInterval(refreshServerStats, 3000);
+</script>
+{% endblock %}
