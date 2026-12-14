@@ -553,6 +553,7 @@ input:checked + .slider:before { transform: translateX(18px); }
     display: inline-block;
     border-bottom: 1px dashed transparent;
     transition: border-color 0.2s;
+    
 }
 .streamer-link:hover {
     border-bottom-color: var(--primary, #3b82f6);

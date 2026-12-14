@@ -12,3 +12,5 @@ services:
       - ADMIN_PASS=admin123             # 管理员密码(首次启动后建议修改)
       - SECRET_KEY=change-this-to-random-string  # Session加密密钥(生产环境务必修改)
       - MONITOR_INTERVAL=60             # 监控轮询间隔(秒)，检测博主是否开播
+      - VOLC_ASR_API_KEY=${VOLC_ASR_API_KEY}          # 火山引擎 Realtime ASR API Key
+      - VOLC_ASR_DELAY=${VOLC_ASR_DELAY:-medium}      # medium / high，仅这两档支持流式 SSD

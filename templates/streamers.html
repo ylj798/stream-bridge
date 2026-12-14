@@ -17,20 +17,20 @@
             <input type="text" name="name" id="add-name" class="form-control" placeholder="博主名称/备注" required>
             <input type="text" name="room_id" id="add-room-id" class="form-control" placeholder="房间号或完整URL" required style="flex:2" onblur="previewStreamer()">
             <button type="button" class="btn btn-info" onclick="previewStreamer()" id="preview-btn">识别</button>
-            <select name="push_target_id" class="form-control">
+            <!-- <select name="push_target_id" class="form-control">
                 <option value="">不绑定推流目标</option>
                 {% for t in targets %}
                 <option value="{{ t.id }}">{{ t.name }}</option>
                 {% endfor %}
-            </select>
+            </select> -->
             <label class="checkbox-label">
                 <input type="checkbox" name="monitor" checked> 监控
             </label>
             <button type="submit" class="btn btn-primary">添加</button>
         </form>
-        {% if not targets %}
+        <!-- {% if not targets %}
         <p style="margin-top:10px;color:var(--text-dim);font-size:13px;">⚠️ 还没有配置推流目标，请先到 <a href="{{ url_for('targets') }}">推流目标页面</a> 添加RTMP地址和流密钥</p>
-        {% endif %}
+        {% endif %} -->
     </div>
 </div>
 
@@ -44,7 +44,7 @@
             <thead>
                 <tr>
                     <th>ID</th><th>平台</th><th>名称</th><th>房间号</th>
-                    <th>直播中</th><th>录制</th><th>监控</th><th>推流目标</th><th>最后检查</th><th>操作</th>
+                    <th>直播中</th><th>录制</th><th>监控</th><th>最后检查</th><th>操作</th>
                 </tr>
             </thead>
             <tbody>
@@ -73,24 +73,27 @@
                             <span class="slider"></span>
                         </label>
                     </td>
-                    <td>
+                    <!-- <td>
                         <select class="form-control yt-select" style="min-width:130px;font-size:12px;" onchange="updateTarget({{ s.id }}, this.value)">
                             <option value="">未绑定</option>
                             {% for t in targets %}
                             <option value="{{ t.id }}" {{ 'selected' if s.push_target_id == t.id else '' }}>{{ t.name }}</option>
                             {% endfor %}
                         </select>
-                    </td>
+                    </td> -->
                     <td>{{ s.last_checked.strftime('%m-%d %H:%M') if s.last_checked else '-' }}</td>
                     <td class="action-buttons">
                         <button class="btn btn-sm btn-info" onclick="checkNow({{ s.id }})">检测</button>
-                        <button class="btn btn-sm btn-success" onclick="startPush({{ s.id }})" {{ '' if s.is_live else 'disabled title="未在直播"' }}>推流</button>
-                        <button class="btn btn-sm btn-warning" onclick="stopPush({{ s.id }})">停止</button>
+                        <!-- <button class="btn btn-sm btn-success" onclick="startPush({{ s.id }})" {{ '' if s.is_live else 'disabled title="未在直播"' }}>推流</button>
+                        <button class="btn btn-sm btn-warning" onclick="stopPush({{ s.id }})">停止</button> -->
                         <button class="btn btn-sm btn-record" id="record-btn-{{ s.id }}" onclick="toggleRecord({{ s.id }}, {{ 'true' if s.is_live else 'false' }})" title="录制为本地MP4">录制</button>
                         {% if s.platform == 'douyin' %}
                         <button class="btn btn-sm btn-info"
                                 onclick="window.open('{{ url_for('asr_page', room_url=(s.room_id if s.room_id.startswith('http') else 'https://live.douyin.com/' ~ s.room_id)) }}', '_blank')"
                                 title="打开直播实时转文字">实时转文字</button>
+                        <button class="btn btn-sm btn-primary"
+                                onclick="window.open('{{ url_for('realtime_page', room_url=(s.room_id if s.room_id.startswith('http') else 'https://live.douyin.com/' ~ s.room_id)) }}', '_blank')"
+                                title="打开火山引擎实时字幕（说话人分离）">火山语音识别</button>
                         {% endif %}
                         <button class="btn btn-sm" onclick="editStreamer({{ s.id }}, '{{ s.name }}', '{{ s.platform }}', '{{ s.room_id }}', {{ s.push_target_id or 'null' }})">编辑</button>
                         <button class="btn btn-sm btn-danger" onclick="deleteStreamer({{ s.id }}, '{{ s.name }}')">删除</button>

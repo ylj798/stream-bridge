@@ -1567,6 +1567,198 @@ def api_asr_health():
     })
 
 
+# ─── 火山引擎 Realtime ASR 2.0 + 流式 SSD ───
+# 与上面的 WhisperLiveKit 完全独立：独立页面、独立引擎、独立 SSE 队列。
+# 复用原有 platforms.douyin.check_douyin_live() 解析直播流。
+
+_realtime_manager = None
+_realtime_manager_lock = __import__('threading').RLock()
+
+
+def _get_realtime_manager():
+    """延迟创建 RealtimeASRManager，避免火山引擎配置影响主站启动。"""
+    global _realtime_manager
+    if _realtime_manager is not None:
+        return _realtime_manager
+
+    with _realtime_manager_lock:
+        if _realtime_manager is not None:
+            return _realtime_manager
+
+        from realtime_engine import RealtimeASRManager
+        from platforms.douyin import check_douyin_live
+
+        def douyin_realtime_resolver(room_url):
+            is_live, stream_url, error = check_douyin_live(room_url)
+            if not is_live or not stream_url:
+                raise RuntimeError(error or '该抖音直播间当前未开播，或未能获取直播流')
+            return stream_url
+
+        _realtime_manager = RealtimeASRManager(
+            resolver=douyin_realtime_resolver,
+            api_key=app.config['VOLC_ASR_API_KEY'],
+            ws_url=app.config['VOLC_ASR_WS_URL'],
+            model=app.config['VOLC_ASR_MODEL'],
+            delay=app.config['VOLC_ASR_DELAY'],
+            ffmpeg_path=app.config['FFMPEG_PATH'],
+            sample_rate=app.config['VOLC_ASR_SAMPLE_RATE'],
+            channels=app.config['VOLC_ASR_CHANNELS'],
+            sample_width=app.config['VOLC_ASR_SAMPLE_WIDTH'],
+            chunk_ms=app.config['VOLC_ASR_CHUNK_MS'],
+            silence_duration_ms=app.config['VOLC_ASR_SILENCE_DURATION_MS'],
+            enable_speaker_info=app.config['VOLC_ASR_ENABLE_SPEAKER_INFO'],
+            show_words_timestamps=app.config['VOLC_ASR_SHOW_WORDS_TIMESTAMPS'],
+            connect_timeout=app.config['VOLC_ASR_CONNECT_TIMEOUT'],
+            close_timeout=app.config['VOLC_ASR_CLOSE_TIMEOUT'],
+            reconnect_delay=2,
+        )
+        return _realtime_manager
+
+
+def _shutdown_realtime_manager():
+    """本地退出时尽量回收 FFmpeg/WebSocket；Docker 环境由容器负责。"""
+    manager = _realtime_manager
+    if manager is not None:
+        manager.shutdown(wait=1)
+
+
+import atexit as _atexit
+_atexit.register(_shutdown_realtime_manager)
+
+
+@app.route('/realtime')
+@login_required
+def realtime_page():
+    """火山引擎实时转文字页面。"""
+    return render_template('realtime.html')
+
+
+@app.route('/api/realtime/start', methods=['POST'])
+@login_required
+def api_realtime_start():
+    """启动抖音直播火山引擎实时识别。"""
+    from flask import jsonify
+
+    payload = request.get_json(silent=True) or request.form
+    room_url = (payload.get('room_url') or payload.get('url') or '').strip()
+    if not room_url:
+        return jsonify({'success': False, 'message': '请输入抖音直播间地址'}), 400
+
+    # 只允许抖音直播间 URL，避免接口变成任意 URL 拉流代理（SSRF）。
+    from urllib.parse import urlparse
+    parsed = urlparse(room_url)
+    if parsed.scheme not in ('http', 'https') or parsed.hostname not in (
+        'live.douyin.com', 'www.douyin.com', 'douyin.com'
+    ):
+        return jsonify({
+            'success': False,
+            'message': '目前只支持抖音直播间地址，例如 https://live.douyin.com/房间号'
+        }), 400
+
+    try:
+        from realtime_engine import ActiveTaskExists
+        manager = _get_realtime_manager()
+        # 单直播间运行：检查和创建在 manager 内部同一把锁里完成，避免并发绕过。
+        try:
+            result = manager.start(room_url, exclusive=True)
+        except ActiveTaskExists as exc:
+            return jsonify({
+                'success': False,
+                'message': exc.message,
+                'task_id': exc.task_id,
+            }), 409
+        task_id = result['task_id']
+        return jsonify({
+            'success': True,
+            'task_id': task_id,
+            'status': result.get('status', 'starting'),
+            'events_url': url_for('api_realtime_events', task_id=task_id),
+            'stop_url': url_for('api_realtime_stop', task_id=task_id),
+            'task_url': url_for('api_realtime_task', task_id=task_id),
+        })
+    except ValueError as exc:
+        return jsonify({'success': False, 'message': str(exc)}), 400
+    except Exception as exc:
+        logger.exception('启动火山引擎 ASR 任务失败')
+        return jsonify({'success': False, 'message': f'启动识别失败：{exc}'}), 500
+
+
+@app.route('/api/realtime/stop/<task_id>', methods=['POST'])
+@login_required
+def api_realtime_stop(task_id):
+    from flask import jsonify
+    try:
+        manager = _get_realtime_manager()
+        if not manager.stop(task_id):
+            return jsonify({'success': False, 'message': '识别任务不存在'}), 404
+        return jsonify({'success': True, 'message': '已发送停止请求'})
+    except Exception as exc:
+        logger.exception('停止火山引擎 ASR 任务失败')
+        return jsonify({'success': False, 'message': str(exc)}), 500
+
+
+@app.route('/api/realtime/task/<task_id>')
+@login_required
+def api_realtime_task(task_id):
+    from flask import jsonify
+    try:
+        manager = _get_realtime_manager()
+        snapshot = manager.get_snapshot(task_id)
+        if not snapshot:
+            return jsonify({'success': False, 'message': '识别任务不存在'}), 404
+        from realtime_models import RealtimeTaskRecord
+        record = RealtimeTaskRecord.from_engine_snapshot(snapshot)
+        return jsonify({'success': True, 'task': record.to_dict()})
+    except Exception as exc:
+        logger.exception('获取火山引擎 ASR 任务状态失败')
+        return jsonify({'success': False, 'message': str(exc)}), 500
+
+
+@app.route('/realtime/events/<task_id>')
+@login_required
+def api_realtime_events(task_id):
+    """火山引擎字幕 SSE；EventSource 会自动重连。"""
+    import json
+    from flask import Response, stream_with_context, jsonify
+
+    try:
+        manager = _get_realtime_manager()
+        if not manager.get_task(task_id):
+            return jsonify({'success': False, 'message': '识别任务不存在'}), 404
+
+        @stream_with_context
+        def generate():
+            # 2 秒一次 ping：即使客户端断开，sync worker 也能尽快发现并释放，
+            # 避免单 worker 部署时 SSE 长连接把“停止识别”请求堵死。
+            for event in manager.subscribe(task_id, timeout=2):
+                data = json.dumps(event, ensure_ascii=False, separators=(',', ':'))
+                yield f'data: {data}\n\n'
+
+        response = Response(generate(), mimetype='text/event-stream')
+        response.headers['Cache-Control'] = 'no-cache, no-transform'
+        response.headers['X-Accel-Buffering'] = 'no'
+        response.headers['Connection'] = 'keep-alive'
+        return response
+    except Exception as exc:
+        logger.exception('建立火山引擎 ASR SSE 连接失败')
+        return jsonify({'success': False, 'message': str(exc)}), 500
+
+
+@app.route('/api/realtime/health')
+@login_required
+def api_realtime_health():
+    from flask import jsonify
+    return jsonify({
+        'success': True,
+        'api_key_configured': bool(app.config.get('VOLC_ASR_API_KEY')),
+        'ws_url': app.config.get('VOLC_ASR_WS_URL'),
+        'model': app.config.get('VOLC_ASR_MODEL'),
+        'delay': app.config.get('VOLC_ASR_DELAY'),
+        'enable_speaker_info': app.config.get('VOLC_ASR_ENABLE_SPEAKER_INFO'),
+        'ffmpeg_path': app.config.get('FFMPEG_PATH', 'ffmpeg'),
+    })
+
+
 
 # ─── 启动 ───
 
